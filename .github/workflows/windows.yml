@@ -10,6 +10,11 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      bridge_only:
+        description: Build only the optional WPods companion
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -18,7 +23,27 @@ env:
   BUILD_TYPE: RelWithDebInfo
 
 jobs:
+  wpods:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.402'
+      - name: Compile optional WPods 0.4.5 user client
+        shell: pwsh
+        run: ./Integrations/WPods/Build.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: WPods-0.4.5-optional-client
+          path: Build/WPods/client/
+          if-no-files-found: error
+          retention-days: 30
   build:
+    if: inputs.bridge_only != true
     runs-on: windows-2022
     outputs:
       version: ${{ steps.version.outputs.version }}
