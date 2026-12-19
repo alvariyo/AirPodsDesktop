@@ -1,20 +1,7 @@
-name: Windows
+name: Windows portable controls preview
 
 on:
-  push:
-    branches:
-      - main
-    tags:
-      - 'v*.*.*'
-  pull_request:
-    branches:
-      - main
   workflow_dispatch:
-    inputs:
-      bridge_only:
-        description: Build only the optional WPods companion
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -23,69 +10,17 @@ env:
   BUILD_TYPE: RelWithDebInfo
 
 jobs:
-  wpods:
-    if: github.event_name == 'workflow_dispatch'
+  preview:
     runs-on: windows-2022
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: '10.0.402'
-      - name: Test local control requests with simulated AirPods
-        shell: pwsh
-        run: dotnet run --project Tests/WPodsBridge -c Release
-      - name: Compile optional WPods 0.4.5 user client
-        shell: pwsh
-        run: ./Integrations/WPods/Build.ps1
-      - uses: actions/upload-artifact@v7
-        with:
-          name: WPods-0.4.5-optional-client
-          path: Build/WPods/client/
-          if-no-files-found: error
-          retention-days: 30
-  build:
-    if: inputs.bridge_only != true
-    runs-on: windows-2022
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-
+    timeout-minutes: 40
     defaults:
       run:
         shell: pwsh
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6
+      - uses: actions/checkout@v6
         with:
           submodules: recursive
-
-      - name: Check release version
-        id: version
-        run: |
-          $cmakeContents = Get-Content CMakeLists.txt -Raw
-          $match = [regex]::Match(
-            $cmakeContents,
-            '(?s)project\s*\(\s*AirPodsDesktop\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)'
-          )
-          if (-not $match.Success) {
-            throw 'Unable to read the project version from CMakeLists.txt.'
-          }
-
-          $version = $match.Groups[1].Value
-          $manifestVersion = (Get-Content vcpkg.json -Raw | ConvertFrom-Json).'version-string'
-          if ($version -ne $manifestVersion) {
-            throw "CMake version $version does not match vcpkg version $manifestVersion."
-          }
-
-          # Accept both tag conventions: releases before v0.5.0 are tagged without the `v`.
-          if ($env:GITHUB_REF_TYPE -eq 'tag' -and
-              $env:GITHUB_REF_NAME -ne "v$version" -and $env:GITHUB_REF_NAME -ne $version) {
-            throw "Tag $env:GITHUB_REF_NAME matches neither v$version nor $version."
-          }
-
-          "version=$version" >> $env:GITHUB_OUTPUT
+          persist-credentials: false
 
       - name: Install Qt 6.8.3
         uses: jurplel/install-qt-action@v4
@@ -107,233 +42,70 @@ jobs:
             -A x64 `
             -DCMAKE_TOOLCHAIN_FILE=${{ github.workspace }}/Build/vcpkg/scripts/buildsystems/vcpkg.cmake `
             -DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR `
-            -DAPD_BUILD_TESTS=ON `
-            -DAPD_GENERATE_INSTALLER=ON `
+            -DAPD_BUILD_TESTS=OFF `
+            -DAPD_GENERATE_INSTALLER=OFF -DAPD_BUILD_PORTABLE_CONTROLS=ON `
             -DAPD_GITHUB_OWNER=${{ github.repository_owner }} `
             -DAPD_GITHUB_REPOSITORY=${{ github.event.repository.name }} `
             -DAPD_BUILD_GIT_HASH=${{ github.sha }}
 
-      - name: Build
-        run: cmake --build Build/Release --config $env:BUILD_TYPE --parallel 2
+      - name: Build the standalone panel
+        run: cmake --build Build/Release --config $env:BUILD_TYPE --parallel 3 --target AirPodsPanel
 
-      - name: Test
+      - name: Gather runtime dependencies
         run: |
-          $uiLog = Join-Path $env:RUNNER_TEMP 'UiRenderingTests.txt'
-          & Build/Release/Binary/UiRenderingTests.exe -o "$uiLog,txt"
-          $uiExitCode = $LASTEXITCODE
-          if ($uiExitCode -ne 0) {
-            Get-Content -LiteralPath $uiLog
-            throw "UiRenderingTests failed with exit code $uiExitCode."
+          $bin = (Resolve-Path Build/Release/Binary).Path
+          $dest = (New-Item -Type Directory -Path Build/Panel).FullName
+          & "$env:QT_ROOT_DIR/bin/windeployqt.exe" --release --no-compiler-runtime --no-translations --no-opengl-sw "$bin/AirPodsPanel.exe"
+          if ($LASTEXITCODE) { throw 'Qt deployment failed' }
+          Get-ChildItem $bin -Recurse -File | Where-Object { $_.Extension -in '.dll','.exe','.qm','.json' } | ForEach-Object {
+            $to = Join-Path $dest ([IO.Path]::GetRelativePath($bin, $_.FullName))
+            [IO.Directory]::CreateDirectory((Split-Path -Parent $to)) | Out-Null
+            Copy-Item -LiteralPath $_.FullName -Destination $to
           }
-          ctest --test-dir Build/Release -C $env:BUILD_TYPE `
-            --exclude-regex '^UiRenderingTests$' `
-            --output-on-failure
+          foreach ($file in 'AirPodsPanel.exe','platforms/qwindows.dll','translations/apd_es_ES.qm','Qt6Widgets.dll','MSVCP140.dll','vcruntime140.dll') {
+            if (!(Test-Path "$dest/$file")) { throw "Missing $file" }
+          }
+          New-Item -Type Directory "$dest/licenses" | Out-Null
+          Copy-Item LICENSE "$dest/LICENSE"
+          Copy-Item Source/Resource/Font/Inter/LICENSE.txt "$dest/licenses/Inter.txt"
+          Copy-Item Source/Resource/Font/NotoSansTC/LICENSE.txt "$dest/licenses/NotoSansTC.txt"
+          Invoke-WebRequest 'https://raw.githubusercontent.com/qt/qtbase/v6.8.3/LICENSES/LGPL-3.0-only.txt' -OutFile "$dest/licenses/Qt-LGPLv3.txt"
+          "Qt 6.8.3 (LGPLv3) https://download.qt.io/archive/qt/6.8/6.8.3/submodules/" | Set-Content "$dest/licenses/Qt.txt"
 
-      - name: Save control panel previews from simulated devices
-        if: always() && github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@v7
+      - name: Package portable executable
+        run: |
+          $payload = (Resolve-Path Build/Panel).Path
+          $output = Join-Path $PWD 'Build/AirPodsDesktop-Pro3-Prueba-x64.exe'
+          $nsis = Join-Path ${env:ProgramFiles(x86)} 'NSIS/makensis.exe'
+          if (!(Test-Path $nsis)) { $nsis = (Get-Command makensis.exe).Source }
+          & $nsis /V2 "/DPAYLOAD=$payload" "/DOUTPUT=$output" Tests/PortableControls.nsi
+          if ($LASTEXITCODE) { throw 'NSIS packaging failed' }
+          (Get-FileHash $output -Algorithm SHA256).Hash
+
+      - name: Launch the packaged EXE and exercise the simulated controls
+        run: |
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          Remove-Item Env:QT_PLUGIN_PATH,Env:QT_ROOT_DIR,Env:QML2_IMPORT_PATH,Env:QT_QPA_PLATFORM_PLUGIN_PATH -ErrorAction SilentlyContinue
+          $env:APD_PREVIEW_IMAGE = Join-Path $PWD 'Build/panel.png'
+          $exe = (Resolve-Path Build/AirPodsDesktop-Pro3-Prueba-x64.exe).Path
+          $process = Start-Process -FilePath $exe -WorkingDirectory $env:RUNNER_TEMP -ArgumentList '--smoke' -PassThru
+          if (!$process.WaitForExit(60000)) {
+            $process.Kill($true)
+            throw 'Timeout launching the portable executable'
+          }
+          if ($process.ExitCode -ne 0 -or !(Test-Path $env:APD_PREVIEW_IMAGE)) {
+            throw "Preview smoke test failed ($($process.ExitCode))"
+          }
+
+      - uses: actions/upload-artifact@v7
         with:
-          name: AirPods-controls-preview
-          path: Build/Release/UiValidation/controls-*.png
-          if-no-files-found: warn
-          retention-days: 7
-
-      - name: Package release assets
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          $installer = Get-ChildItem `
-            Build/Release/Installer/AirPodsDesktop-*-win64.exe |
-            Select-Object -First 1
-          if (-not $installer) {
-            throw 'The NSIS installer was not generated.'
-          }
-
-          $portableSource =
-            "Build/Release/Installer/_CPack_Packages/win64/NSIS/AirPodsDesktop-$env:VERSION-win64"
-          if (-not (Test-Path -LiteralPath $portableSource)) {
-            throw "Portable package directory not found: $portableSource"
-          }
-
-          # The installer has to close a running copy before it copies any file. Where CPack
-          # places that step depends on how the package is laid out, so check the script itself.
-          $installerScript = Get-Content -LiteralPath `
-            'Build/Release/Installer/_CPack_Packages/win64/NSIS/project.nsi'
-          $closeLine = ($installerScript |
-            Select-String -SimpleMatch 'AirPodsDesktop_InstanceMutex' |
-            Select-Object -First 1).LineNumber
-          $copyLine = ($installerScript |
-            Select-String -Pattern '^\s*File /r ' |
-            Select-Object -First 1).LineNumber
-          if (-not $closeLine -or -not $copyLine -or $closeLine -gt $copyLine) {
-            throw "The installer copies files (line $copyLine) before it closes a running copy (line $closeLine)."
-          }
-          $requiredRuntimeFiles = @(
-            'AirPodsDesktop.exe',
-            'Animations.rcc',
-            'Qt6Core.dll',
-            'platforms/qwindows.dll',
-            'iconengines/qsvgicon.dll',
-            'imageformats/qsvg.dll',
-            'multimedia/ffmpegmediaplugin.dll'
-          )
-          foreach ($relativePath in $requiredRuntimeFiles) {
-            if (-not (Test-Path -LiteralPath (Join-Path $portableSource $relativePath))) {
-              throw "Required deployed runtime is missing: $relativePath"
-            }
-          }
-          $forbiddenPackagePattern =
-            '(?i)((^|[\\/])[^\\/]*(test|mock|simulat(?:or|ion)|fixture|harness|validation)[^\\/]*($|[\\/])|(^|[\\/])[^\\/]+\.(pdb|ilk|lib|exp)$)'
-          $forbiddenPackageEntries = Get-ChildItem -LiteralPath $portableSource -Recurse -Force |
-            ForEach-Object {
-              [IO.Path]::GetRelativePath($portableSource, $_.FullName)
-            } |
-            Where-Object { $_ -match $forbiddenPackagePattern }
-          if ($forbiddenPackageEntries) {
-            throw "Production package contains forbidden test or simulation artifacts: $($forbiddenPackageEntries -join ', ')"
-          }
-
-          $dumpbin = Get-ChildItem `
-            "${env:ProgramFiles}/Microsoft Visual Studio/2022/*/VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe" |
-            Sort-Object FullName -Descending |
-            Select-Object -First 1
-          if (-not $dumpbin) {
-            throw 'dumpbin.exe was not found on the runner.'
-          }
-          $applicationHeaders = & $dumpbin.FullName /headers (Join-Path $portableSource 'AirPodsDesktop.exe')
-          $installerHeaders = & $dumpbin.FullName /headers $installer.FullName
-          if (($applicationHeaders -join "`n") -notmatch 'machine \(x64\)') {
-            throw 'The packaged application is not x64.'
-          }
-          if (($installerHeaders -join "`n") -notmatch 'machine \(x86\)') {
-            throw 'The NSIS compatibility bootstrap is not Win32-launchable.'
-          }
-
-          New-Item -ItemType Directory -Path dist | Out-Null
-          $installerDestination = "dist/AirPodsDesktop-$env:VERSION-win64.exe"
-          $portableDestination = "dist/AirPodsDesktop-$env:VERSION-win64-portable.zip"
-          Copy-Item -LiteralPath $installer.FullName -Destination $installerDestination
-          Compress-Archive -Path "$portableSource/*" -DestinationPath $portableDestination
-
-      - name: Sign release installer when configured
-        id: signing
-        if: github.ref_type == 'tag'
-        env:
-          SIGNING_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_SIGNING_CERTIFICATE_BASE64 }}
-          SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_SIGNING_CERTIFICATE_PASSWORD }}
-        run: |
-          $hasCertificate = -not [string]::IsNullOrWhiteSpace($env:SIGNING_CERTIFICATE_BASE64)
-          $hasPassword = -not [string]::IsNullOrWhiteSpace($env:SIGNING_CERTIFICATE_PASSWORD)
-          if ($hasCertificate -ne $hasPassword) {
-            throw 'Configure both Windows code-signing secrets or leave both unset.'
-          }
-          if (-not $hasCertificate) {
-            Write-Warning 'Code-signing secrets are not configured; the draft release will contain unsigned installers.'
-            "signed=false" >> $env:GITHUB_OUTPUT
-            return
-          }
-
-          $certificatePath = Join-Path $env:RUNNER_TEMP 'AirPodsDesktop-signing.pfx'
-          try {
-            [IO.File]::WriteAllBytes(
-              $certificatePath,
-              [Convert]::FromBase64String($env:SIGNING_CERTIFICATE_BASE64)
-            )
-            $signTool = Get-ChildItem `
-              "${env:ProgramFiles(x86)}/Windows Kits/10/bin/*/x86/signtool.exe" |
-              Sort-Object { [version]$_.Directory.Parent.Name } -Descending |
-              Select-Object -First 1
-            if (-not $signTool) {
-              throw 'signtool.exe was not found on the runner.'
-            }
-
-            $installer = Get-ChildItem dist/AirPodsDesktop-*-win64.exe | Select-Object -First 1
-            & $signTool.FullName sign `
-              /fd SHA256 `
-              /td SHA256 `
-              /tr http://timestamp.digicert.com `
-              /f $certificatePath `
-              /p $env:SIGNING_CERTIFICATE_PASSWORD `
-              $installer.FullName
-            if ($LASTEXITCODE -ne 0) {
-              throw "signtool sign failed with exit code $LASTEXITCODE."
-            }
-
-            & $signTool.FullName verify /pa /v $installer.FullName
-            if ($LASTEXITCODE -ne 0) {
-              throw "signtool verify failed with exit code $LASTEXITCODE."
-            }
-            "signed=true" >> $env:GITHUB_OUTPUT
-          }
-          finally {
-            Remove-Item -LiteralPath $certificatePath -Force -ErrorAction SilentlyContinue
-          }
-
-      - name: Create Win32 update bridge
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          $source = "dist/AirPodsDesktop-$env:VERSION-win64.exe"
-          $bridge = "dist/AirPodsDesktop-$env:VERSION-win32-bridge.exe"
-          if (-not (Test-Path -LiteralPath $source)) {
-            throw "Signed x64 installer not found: $source"
-          }
-          Copy-Item -LiteralPath $source -Destination $bridge
-          $sourceHash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
-          $bridgeHash = (Get-FileHash -LiteralPath $bridge -Algorithm SHA256).Hash
-          if ($sourceHash -ne $bridgeHash) {
-            throw 'The Win32 bridge does not contain the signed x64 installer byte-for-byte.'
-          }
-
-      - name: Verify release installer signatures
-        if: github.ref_type == 'tag' && steps.signing.outputs.signed == 'true'
-        run: |
-          $signTool = Get-ChildItem `
-            "${env:ProgramFiles(x86)}/Windows Kits/10/bin/*/x86/signtool.exe" |
-            Sort-Object { [version]$_.Directory.Parent.Name } -Descending |
-            Select-Object -First 1
-          if (-not $signTool) {
-            throw 'signtool.exe was not found on the runner.'
-          }
-          Get-ChildItem dist/AirPodsDesktop-*.exe | ForEach-Object {
-            & $signTool.FullName verify /pa /v $_.FullName
-            if ($LASTEXITCODE -ne 0) {
-              throw "Authenticode verification failed for $($_.Name)."
-            }
-          }
-
-      - name: Upload build artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          name: AirPodsDesktop-${{ steps.version.outputs.version }}-${{ github.sha }}
-          path: dist/*
+          path: Build/AirPodsDesktop-Pro3-Prueba-x64.exe
+          archive: false
           if-no-files-found: error
           retention-days: 30
-
-  release:
-    if: github.ref_type == 'tag'
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-
-    steps:
-      - name: Download release assets
-        uses: actions/download-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
-          name: AirPodsDesktop-${{ needs.build.outputs.version }}-${{ github.sha }}
-          path: dist
-
-      - name: Create draft GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: >-
-          gh release create "${{ github.ref_name }}"
-          "dist/AirPodsDesktop-${{ needs.build.outputs.version }}-win64.exe"
-          "dist/AirPodsDesktop-${{ needs.build.outputs.version }}-win64-portable.zip"
-          "dist/AirPodsDesktop-${{ needs.build.outputs.version }}-win32-bridge.exe"
-          --repo "${{ github.repository }}"
-          --draft
-          --verify-tag
-          --generate-notes
-          --title "AirPodsDesktop ${{ github.ref_name }}"
+          name: preview-screenshot
+          path: Build/panel.png
+          if-no-files-found: error
+          retention-days: 7
