@@ -22,6 +22,15 @@ foreach ($change in @(
 }
 [IO.File]::WriteAllText($tray, $text)
 Copy-Item (Join-Path $PSScriptRoot 'TrayApp.AirPodsDesktop.cs') (Split-Path $tray)
+# Only the managed assembly is deployed. Native audio models belong to the stock client.
+$project = Join-Path $source 'src\WPods\WPods.csproj'
+[xml]$xml = Get-Content -Raw -LiteralPath $project
+foreach ($item in $xml.SelectNodes('//Content[@Include]')) {
+    if ($item.GetAttribute('Include').StartsWith('..\..\.build\native\')) {
+        $null = $item.ParentNode.RemoveChild($item)
+    }
+}
+$xml.Save($project)
 Push-Location $source
 try {
     dotnet build src/WPods/WPods.csproj -c Release -p:Version=0.4.5 -o ../managed

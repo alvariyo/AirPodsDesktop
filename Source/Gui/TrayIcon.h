@@ -34,6 +34,8 @@
 
 namespace Gui {
 
+class ControlsPanel;
+
 class TrayIcon : public QWidget
 {
     Q_OBJECT
@@ -72,6 +74,8 @@ private:
     QMenu *_menu = new QMenu{this};
     QAction *_actionNewVersion = new QAction{tr("New version available!"), this};
     QAction *_actionLowAudioLatency = new QAction{tr("Low audio latency (may cause hiss)"), this};
+    ControlsPanel *_controls{};
+    QAction *_actionControls = new QAction{tr("AirPods controls"), this};
     QAction *_actionSettings = new QAction{tr("Settings"), this};
     QAction *_actionAbout = new QAction{tr("About"), this};
     QAction *_actionQuit = new QAction{tr("Quit"), this};
@@ -103,6 +107,9 @@ private:
 protected:
     SettingsWindow _settingsWindow;
 
-    UTILS_QT_REGISTER_LANGUAGECHANGE(QWidget, [this] { Repaint(); });
+    UTILS_QT_REGISTER_LANGUAGECHANGE(QWidget, [this] {
+        _actionControls->setText(tr("AirPods controls"));
+        Repaint();
+    });
 };
 } // namespace Gui

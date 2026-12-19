@@ -92,6 +92,10 @@ Disfrútalo.</translation>
 <context>
     <name>Gui::TrayIcon</name>
     <message>
+        <source>AirPods controls</source>
+        <translation>Controles de los AirPods</translation>
+    </message>
+    <message>
         <source>Left</source>
         <translation>Izquierdo</translation>
     </message>
@@ -469,6 +473,169 @@ Primero debes emparejar tus AirPods en la configuración de Bluetooth de Windows
     <message>
         <source>If the download is slow, you can download the update manually. AirPodsDesktop will close when you switch to manual download.</source>
         <translation>Si la descarga va lenta, puedes descargar la actualización manualmente. AirPodsDesktop se cerrará al cambiar a la descarga manual.</translation>
+    </message>
+</context>
+<context>
+    <name>Gui::ControlsPanel</name>
+    <message>
+        <source>AirPods controls</source>
+        <translation>Controles de los AirPods</translation>
+    </message>
+    <message>
+        <source>Left</source>
+        <translation>Izquierdo</translation>
+    </message>
+    <message>
+        <source>Right</source>
+        <translation>Derecho</translation>
+    </message>
+    <message>
+        <source>Case</source>
+        <translation>Estuche</translation>
+    </message>
+    <message>
+        <source>Listening mode</source>
+        <translation>Modo de escucha</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>Desactivado</translation>
+    </message>
+    <message>
+        <source>Noise cancellation</source>
+        <translation>Cancelación de ruido</translation>
+    </message>
+    <message>
+        <source>Transparency</source>
+        <translation>Ambiente</translation>
+    </message>
+    <message>
+        <source>Adaptive</source>
+        <translation>Adaptativo</translation>
+    </message>
+    <message>
+        <source>Conversation awareness</source>
+        <translation>Detección de conversación</translation>
+    </message>
+    <message>
+        <source>Personalized volume</source>
+        <translation>Volumen personalizado</translation>
+    </message>
+    <message>
+        <source>Automatic ear detection</source>
+        <translation>Detección automática de oído</translation>
+    </message>
+    <message>
+        <source>Noise cancellation with one AirPod</source>
+        <translation>Cancelación de ruido con un solo AirPod</translation>
+    </message>
+    <message>
+        <source>Microphone</source>
+        <translation>Micrófono</translation>
+    </message>
+    <message>
+        <source>Microphone mode</source>
+        <translation>Modo del micrófono</translation>
+    </message>
+    <message>
+        <source>Microphone side</source>
+        <translation>Lado del micrófono</translation>
+    </message>
+    <message>
+        <source>Automatic</source>
+        <translation>Automático</translation>
+    </message>
+    <message>
+        <source>Heart rate</source>
+        <translation>Frecuencia cardíaca</translation>
+    </message>
+    <message>
+        <source>Connected through WPods</source>
+        <translation>Conectados mediante WPods</translation>
+    </message>
+    <message>
+        <source>Bluetooth · approximate battery</source>
+        <translation>Bluetooth · batería aproximada</translation>
+    </message>
+    <message>
+        <source>Waiting for AirPods</source>
+        <translation>Esperando a los AirPods</translation>
+    </message>
+    <message>
+        <source>Command failed. Check the connection and try again.</source>
+        <translation>No se pudo aplicar el cambio. Comprueba la conexión e inténtalo de nuevo.</translation>
+    </message>
+    <message>
+        <source>WPods is using a different pair. Select the same AirPods in both apps.</source>
+        <translation>WPods está usando otros auriculares. Elige el mismo par en ambas aplicaciones.</translation>
+    </message>
+    <message>
+        <source>For listening modes and sensors, connect the same pair in WPods with the AirPodsDesktop companion.</source>
+        <translation>Para usar los modos de escucha y los sensores, conecta el mismo par en WPods con el complemento de AirPodsDesktop.</translation>
+    </message>
+    <message>
+        <source>Charging</source>
+        <translation>Cargando</translation>
+    </message>
+    <message>
+        <source>In ear</source>
+        <translation>En el oído</translation>
+    </message>
+    <message>
+        <source>In case</source>
+        <translation>En el estuche</translation>
+    </message>
+    <message>
+        <source>Out of ear</source>
+        <translation>Fuera del oído</translation>
+    </message>
+    <message>
+        <source>Disconnected</source>
+        <translation>Desconectado</translation>
+    </message>
+    <message>
+        <source>Start</source>
+        <translation>Iniciar</translation>
+    </message>
+    <message>
+        <source>Stop</source>
+        <translation>Detener</translation>
+    </message>
+    <message>
+        <source>%1 bpm</source>
+        <translation>%1 lpm</translation>
+    </message>
+    <message>
+        <source>Measuring…</source>
+        <translation>Midiendo…</translation>
+    </message>
+    <message>
+        <source>No reading</source>
+        <translation>Sin lectura</translation>
+    </message>
+    <message>
+        <source>Standard</source>
+        <translation>Estándar</translation>
+    </message>
+    <message>
+        <source>Voice isolation</source>
+        <translation>Aislamiento de voz</translation>
+    </message>
+    <message>
+        <source>Wide spectrum</source>
+        <translation>Espectro amplio</translation>
+    </message>
+    <message>
+        <source>A2DP microphone active</source>
+        <translation>Micrófono A2DP activo</translation>
+    </message>
+    <message>
+        <source>Microphone unavailable</source>
+        <translation>Micrófono no disponible</translation>
+    </message>
+    <message>
+        <source>Select the WPods A2DP microphone in your calling app.</source>
+        <translation>Elige el micrófono A2DP de WPods en tu aplicación de llamadas.</translation>
     </message>
 </context>
 </TS>

@@ -9,6 +9,10 @@
 #include <QDir>
 #include <QFontDatabase>
 #include <QLabel>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QLocalServer>
+#include <QUuid>
 #include <QListWidget>
 #include <QRawFont>
 #include <QRadioButton>
@@ -34,6 +38,7 @@
 
 #include "Source/Core/QuickConnect.h"
 #include "Source/Core/SettingsRepository.h"
+#include "Source/Gui/ControlsPanel.h"
 #include "Source/Gui/MainWindow.h"
 #include "Source/Gui/Widget/ActivityIndicator.h"
 #include "Source/Gui/Widget/Battery.h"
@@ -158,6 +163,161 @@ private Q_SLOTS:
         }
         QCOMPARE(child.exitStatus(), QProcess::NormalExit);
         QCOMPARE(child.exitCode(), 0);
+    }
+
+    void ControlsPanelFollowsOnlyTheBoundPair()
+    {
+        const auto previous = Core::Settings::GetCurrent();
+        const auto restore = qScopeGuard([&] { Core::Settings::Save(previous); });
+        Core::Settings::ModifiableAccess()->device_address = 0x2027;
+        QTranslator spanish;
+        QVERIFY(spanish.load(
+            QLocale{"es_ES"}, "apd", "_",
+            QCoreApplication::applicationDirPath() + "/translations"));
+        QVERIFY(QCoreApplication::installTranslator(&spanish));
+        auto &theme = Gui::Theme::Manager::Instance();
+        const auto oldMode = theme.CurrentMode();
+        const auto cleanup = qScopeGuard([&] {
+            QCoreApplication::removeTranslator(&spanish);
+            theme.SetMode(oldMode);
+        });
+        theme.ApplyToApplication();
+
+        const auto pipe = QUuid::createUuid().toString(QUuid::Id128);
+        QLocalServer server;
+        server.setSocketOptions(QLocalServer::UserAccessOption);
+        QVERIFY(server.listen(pipe));
+        Gui::ControlsPanel panel{nullptr, pipe};
+        Core::AirPods::State ble;
+        ble.displayName = "AirPods Pro 3";
+        ble.pods.left.battery = 70;
+        panel.SetBluetoothState(ble);
+        panel.show();
+        auto *left = panel.findChild<QLabel *>("battery0");
+        auto *adaptive = panel.findChild<QPushButton *>("mode4");
+        auto *anc = panel.findChild<QPushButton *>("mode2");
+        auto *pulse = panel.findChild<QPushButton *>("pulse");
+        auto *reading = panel.findChild<QLabel *>("reading");
+        auto *conversation = panel.findChild<QCheckBox *>("conversation");
+        auto *mic = panel.findChild<QComboBox *>("mic");
+        QVERIFY(left && adaptive && anc && pulse && reading && conversation && mic);
+        QCOMPARE(left->text(), QString{"70%"});
+        QVERIFY(!anc->isVisible());
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto *peer = server.nextPendingConnection();
+        const auto next = [peer] { return QJsonDocument::fromJson(peer->readLine()).object(); };
+        QTRY_VERIFY(peer->canReadLine());
+        QCOMPARE(next().value("action").toString(), QString{"read"});
+        QJsonObject state{
+            {"ready", true},
+            {"ok", true},
+            {"token", QString(32, 'a')},
+            {"address", "00000000200E"},
+            {"model", "AirPods Pro 3"},
+            {"left", 73},
+            {"right", 87},
+            {"case", 61},
+            {"leftEar", "InEar"},
+            {"rightEar", "InEar"},
+            {"caseCharging", true},
+            {"noise", true},
+            {"adaptive", false},
+            {"off", true},
+            {"mode", 2},
+            {"conversation", true},
+            {"volume", false},
+            {"ear", true},
+            {"one", false},
+            {"stereo", true},
+            {"side", 0},
+            {"mic", 1},
+            {"modes", QJsonArray{0, 1, 2}},
+            {"pulse", "Off"}};
+        const auto reply = [&] {
+            peer->write(QJsonDocument{state}.toJson(QJsonDocument::Compact) + '\n');
+        };
+        reply();
+        QTRY_VERIFY(panel.findChild<QLabel *>("notice")->text().contains("otros auriculares"));
+        QCOMPARE(left->text(), QString{"70%"});
+        QVERIFY(!anc->isVisible());
+        QTRY_VERIFY(peer->canReadLine());
+        QCOMPARE(next().value("action").toString(), QString{"read"});
+        state["address"] = "000000002027";
+        reply();
+        QTRY_COMPARE(left->text(), QString{"73%"});
+        QVERIFY(anc->isChecked());
+        QVERIFY(!adaptive->isEnabled());
+        QVERIFY(conversation->isChecked());
+        QCOMPARE(mic->currentData().toInt(), 1);
+        pulse->click();
+        QTRY_VERIFY(peer->canReadLine());
+        const auto start = next();
+        QCOMPARE(start.value("action").toString(), QString{"pulse"});
+        QCOMPARE(start.value("value").toInt(), 1);
+        QCOMPARE(start.value("token").toString(), QString(32, 'a'));
+        QVERIFY(!start.contains("address"));
+        state["pulse"] = "Streaming";
+        state["bpm"] = 82;
+        state["adaptive"] = true;
+        reply();
+        QTRY_VERIFY(reading->text().contains("82"));
+        QVERIFY(adaptive->isEnabled());
+        adaptive->click();
+        QTRY_VERIFY(peer->canReadLine());
+        const auto mode = next();
+        QCOMPARE(mode.value("action").toString(), QString{"mode"});
+        QCOMPARE(mode.value("value").toInt(), 4);
+        state["mode"] = 4;
+        reply();
+        QTRY_VERIFY(adaptive->isChecked() && adaptive->isEnabled());
+
+        const auto out = QStringLiteral(APD_BINARY_DIR "/UiValidation/");
+        QVERIFY(QDir{}.mkpath(out));
+        for (auto style : {Gui::Theme::Mode::Light, Gui::Theme::Mode::Dark}) {
+            theme.SetMode(style);
+            panel.adjustSize();
+            QCoreApplication::processEvents();
+            QVERIFY(panel.grab().save(
+                out + (theme.IsDark() ? "controls-dark.png" : "controls-light.png")));
+        }
+        peer->disconnectFromServer();
+        QTRY_COMPARE(left->text(), QString{"70%"});
+        QVERIFY(!pulse->isVisible());
+        panel.close();
+    }
+
+    void ControlsClientDropsMalformedAndStaleReports()
+    {
+        const auto pipe = QUuid::createUuid().toString(QUuid::Id128);
+        QLocalServer server;
+        server.setSocketOptions(QLocalServer::UserAccessOption);
+        QVERIFY(server.listen(pipe));
+        Core::ControlsClient client{pipe};
+        client.SetTarget(0x2027);
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto *peer = server.nextPendingConnection();
+        QTRY_VERIFY(peer->canReadLine());
+        peer->readLine();
+        peer->write("{\"ready\":true,\"ok\":true,\"address\":\"000000002027\",");
+        QTest::qWait(10);
+        QVERIFY(client.State().isEmpty());
+        peer->write("\"token\":\"0123456789abcdef0123456789abcdef\"}\n");
+        QTRY_VERIFY(!client.State().isEmpty());
+        client.Send("mode", 2);
+        QVERIFY(client.Pending());
+        client.SetTarget(0x200E);
+        QVERIFY(client.State().isEmpty());
+        QVERIFY(!client.Pending());
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto *second = server.nextPendingConnection();
+        QTRY_VERIFY(second->canReadLine());
+        QCOMPARE(
+            QJsonDocument::fromJson(second->readLine()).object().value("action").toString(),
+            QString{"read"});
+        second->write(QByteArray(4097, 'x'));
+        QTRY_VERIFY(second->state() == QLocalSocket::UnconnectedState);
+        QVERIFY(client.State().isEmpty());
+        client.SetTarget(0);
     }
 
     void AudioAutoConnectIsOptionalAndIndependent()

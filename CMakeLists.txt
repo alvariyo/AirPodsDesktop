@@ -162,7 +162,7 @@ endif()
 
 # Qt
 #
-set(APD_QT_COMPONENTS Core Gui Widgets Svg Multimedia LinguistTools)
+set(APD_QT_COMPONENTS Core Network Gui Widgets Svg Multimedia LinguistTools)
 find_package(Qt6 6.8 COMPONENTS ${APD_QT_COMPONENTS} REQUIRED)
 if (APD_BUILD_TESTS)
     find_package(Qt6 6.8 COMPONENTS Test REQUIRED)
@@ -328,6 +328,7 @@ set(
     "Source/Core/Debug.cpp"
     "Source/Core/Update.cpp"
     "Source/Core/AirPods.cpp"
+    "Source/Core/ControlsClient.cpp"
     "Source/Core/QuickConnect.cpp"
     "Source/Core/PlaybackMonitor.cpp"
     "Source/Core/Settings.cpp"
@@ -346,6 +347,7 @@ set(
 
     "Source/Gui/AnimationPlayback.cpp"
 
+    "Source/Gui/ControlsPanel.cpp"
     "Source/Gui/TrayIcon.cpp"
     "Source/Gui/NotificationWindow.cpp"
     "Source/Gui/TaskbarStatus.cpp"
@@ -517,6 +519,7 @@ target_link_libraries(
 
     PUBLIC
     apd_domain
+    Qt6::Network
     Qt6::Multimedia
     cpr::cpr
     nlohmann_json::nlohmann_json

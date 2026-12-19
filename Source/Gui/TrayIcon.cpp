@@ -17,6 +17,7 @@
 //
 
 #include "TrayIcon.h"
+#include "ControlsPanel.h"
 #include "Theme.h"
 #include "Utils.h"
 
@@ -38,6 +39,17 @@ TrayIcon::TrayIcon(
     connect(_actionLowAudioLatency, &QAction::triggered, this, [](bool enabled) {
         Core::Settings::ModifiableAccess()->low_audio_latency = enabled;
     });
+    connect(_actionControls, &QAction::triggered, this, [this] {
+        if (!_controls) {
+            _controls = new ControlsPanel{this};
+            _controls->setAttribute(Qt::WA_DeleteOnClose);
+            connect(_controls, &QObject::destroyed, this, [this] { _controls = nullptr; });
+        }
+        _controls->SetBluetoothState(_airPodsState);
+        _controls->show();
+        _controls->raise();
+        _controls->activateWindow();
+    });
     connect(_actionSettings, &QAction::triggered, this, &TrayIcon::OnSettingsClicked);
     connect(_actionAbout, &QAction::triggered, this, &TrayIcon::OnAboutClicked);
     connect(_actionQuit, &QAction::triggered, this, [] { Utils::Qt::QuitApplicationSafely(); });
@@ -57,6 +69,7 @@ TrayIcon::TrayIcon(
     _menu->addAction(_actionNewVersion);
     _menu->addSeparator();
     _menu->addAction(_actionLowAudioLatency);
+    _menu->addAction(_actionControls);
     _menu->addAction(_actionSettings);
     _menu->addSeparator();
     _menu->addAction(_actionAbout);
@@ -120,6 +133,13 @@ void TrayIcon::ShowContextMenu(const QPoint &position)
 
 void TrayIcon::Repaint()
 {
+    // Settings observers may call Repaint while holding the settings lock.
+    if (_controls) {
+        QTimer::singleShot(0, _controls, [this] {
+            if (_controls)
+                _controls->SetBluetoothState(_airPodsState);
+        });
+    }
     QString toolTipContent;
     Core::AirPods::Battery minBattery;
 

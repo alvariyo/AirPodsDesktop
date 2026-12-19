@@ -126,6 +126,15 @@ jobs:
             --exclude-regex '^UiRenderingTests$' `
             --output-on-failure
 
+      - name: Save control panel previews from simulated devices
+        if: always() && github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7
+        with:
+          name: AirPods-controls-preview
+          path: Build/Release/UiValidation/controls-*.png
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Package release assets
         env:
           VERSION: ${{ steps.version.outputs.version }}
