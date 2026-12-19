@@ -186,7 +186,7 @@ private Q_SLOTS:
             {
                 return {
                     {"{A}", "AirPods Pro", false, 0x1111},
-                    {"{B}", "AirPods Pro", false, 0x2222},
+                    {"{B}", "AirPods Pro 3", false, 0x2222},
                     {"{C}", "Speakers", false}};
             }
             bool RequestReconnect(const QString &, std::stop_token) override
@@ -201,6 +201,7 @@ private Q_SLOTS:
             auto fields = Core::Settings::ModifiableAccess();
             fields->device_address = 0x1111;
             fields->tray_quick_connect_device_id = "{B}";
+            fields->tray_quick_connect_enabled = true;
         }
         Controller controller{std::make_shared<PairedDevices>()};
         Gui::SettingsWindow settings{[] { return 0; }, controller};
@@ -209,8 +210,34 @@ private Q_SLOTS:
         auto *unbind = settings.findChild<QPushButton *>("pbUnbind");
         QVERIFY(combo && bind && unbind);
         QVERIFY(bind->isHidden()); // Saved device is unavailable before enumeration.
-        controller.RefreshDevices();
+        QVERIFY(Gui::Theme::LoadBundledFonts());
+        auto &theme = Gui::Theme::Manager::Instance();
+        theme.SetMode(Gui::Theme::Mode::Light);
+        theme.ApplyToApplication();
+        settings.SetTabIndex(2);
+        settings.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&settings));
         QTRY_COMPARE(combo->count(), 3);
+        auto *card = settings.findChild<QWidget *>("cardTrayQuickConnect");
+        QVERIFY(card && card->isVisible());
+        const auto outputDir = QStringLiteral(APD_BINARY_DIR "/UiValidation/");
+        QVERIFY(QDir{}.mkpath(outputDir));
+        QTranslator spanish;
+        QVERIFY(spanish.load(QLocale{"es_ES"}, "apd", "_",
+                             QCoreApplication::applicationDirPath() + "/translations"));
+        for (const auto locale : {QStringLiteral("en"), QStringLiteral("es")}) {
+            if (locale == "es") {
+                QVERIFY(QCoreApplication::installTranslator(&spanish));
+            }
+            for (const auto mode : {Gui::Theme::Mode::Light, Gui::Theme::Mode::Dark}) {
+                theme.SetMode(mode);
+                QTest::qWait(250);
+                const auto suffix = theme.IsDark() ? "-dark.png" : "-light.png";
+                QVERIFY(bind->isVisible());
+                QVERIFY(card->grab().save(outputDir + "binding-" + locale + suffix));
+            }
+        }
+        QCoreApplication::removeTranslator(&spanish);
         QCOMPARE(combo->currentData().toString(), QString{"{B}"});
         QVERIFY(!bind->isHidden());
         QCOMPARE(Core::Settings::GetCurrent().device_address, uint64_t{0x1111});
