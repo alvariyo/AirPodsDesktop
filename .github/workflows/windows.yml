@@ -33,6 +33,9 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.402'
+      - name: Test local control requests with simulated AirPods
+        shell: pwsh
+        run: dotnet run --project Tests/WPodsBridge -c Release
       - name: Compile optional WPods 0.4.5 user client
         shell: pwsh
         run: ./Integrations/WPods/Build.ps1
