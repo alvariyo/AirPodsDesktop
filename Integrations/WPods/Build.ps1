@@ -12,7 +12,7 @@ if ($LASTEXITCODE -ne 0 -or (git -C $source rev-parse HEAD) -ne $revision) {
 $tray = Join-Path $source 'src\WPods\Ui\TrayApp.cs'
 $text = [IO.File]::ReadAllText($tray)
 foreach ($change in @(
-    @{ Before = '_service.Start();'; After = '_service.Start(); _ = ServeDesktopAsync();' },
+    @{ Before = '_service.Start();'; After = '_service.Start(); _ = ServeDesktopAsync(); WatchPortablePanel();' },
     @{ Before = '_exiting = true;'; After = '_exiting = true; _desktopStop.Cancel();' }
 )) {
     if ([regex]::Matches($text, [regex]::Escape($change.Before)).Count -ne 1) {
@@ -22,6 +22,13 @@ foreach ($change in @(
 }
 [IO.File]::WriteAllText($tray, $text)
 Copy-Item (Join-Path $PSScriptRoot 'TrayApp.AirPodsDesktop.cs') (Split-Path $tray)
+Copy-Item (Join-Path $PSScriptRoot 'TrayApp.Portable.cs') (Split-Path $tray)
+# A temporary executable must not become a login item or remove the regular client's entry.
+$startup = Join-Path $source 'src\WPods\Core\StartupRegistration.cs'
+$startupText = [IO.File]::ReadAllText($startup)
+$line = 'using RegistryKey key = Registry.CurrentUser.CreateSubKey(RunKey);'
+if (!$startupText.Contains($line)) { throw 'Unexpected WPods startup registration.' }
+[IO.File]::WriteAllText($startup, $startupText.Replace($line, 'if (Environment.GetEnvironmentVariable("APD_PANEL_PID") is not null) return; ' + $line))
 # Only the managed assembly is deployed. Native audio models belong to the stock client.
 $project = Join-Path $source 'src\WPods\WPods.csproj'
 [xml]$xml = Get-Content -Raw -LiteralPath $project
@@ -40,7 +47,7 @@ try {
     # Carry the exact corresponding source, including the integration, with the managed assembly.
     git archive --format=zip --output=../client/upstream-source.zip HEAD
     if ($LASTEXITCODE -ne 0) { throw 'Could not archive WPods sources.' }
-    Copy-Item "$PSScriptRoot\Build.ps1","$PSScriptRoot\TrayApp.AirPodsDesktop.cs","$PSScriptRoot\README.md" ../client
+    Copy-Item "$PSScriptRoot\Build.ps1","$PSScriptRoot\TrayApp.AirPodsDesktop.cs","$PSScriptRoot\TrayApp.Portable.cs","$PSScriptRoot\README.md" ../client
 } finally {
     Pop-Location
 }

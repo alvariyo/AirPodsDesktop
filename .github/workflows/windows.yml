@@ -1,4 +1,4 @@
-name: Windows portable controls preview
+name: Windows live controls with optional WPods client
 
 on:
   workflow_dispatch:
@@ -21,6 +21,18 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.402'
+      - name: Test the client protocol and compile the optional companion
+        run: |
+          dotnet run --project Tests/WPodsBridge -c Release
+          if ($LASTEXITCODE) { throw 'WPods command tests failed' }
+          ./Integrations/WPods/Build.ps1
+          if ($LASTEXITCODE) { throw 'WPods compilation failed' }
+          $version = (Get-Item Build/WPods/client/WPods.dll).VersionInfo.FileVersion
+          if ($version -ne '0.4.5.0') { throw "Unexpected WPods file version $version" }
 
       - name: Install Qt 6.8.3
         uses: jurplel/install-qt-action@v4
@@ -67,6 +79,9 @@ jobs:
           }
           New-Item -Type Directory "$dest/licenses" | Out-Null
           Copy-Item LICENSE "$dest/LICENSE"
+          Copy-Item Build/WPods/client "$dest/companion" -Recurse
+          if (!(Test-Path "$dest/companion/WPods.dll")) { throw 'Missing companion' }
+          if (Get-ChildItem $dest -Recurse -Include '*.sys','*.inf','WPods-Setup.exe','WPods.Service.exe') { throw 'Unexpected installer or driver' }
           Copy-Item Source/Resource/Font/Inter/LICENSE.txt "$dest/licenses/Inter.txt"
           Copy-Item Source/Resource/Font/NotoSansTC/LICENSE.txt "$dest/licenses/NotoSansTC.txt"
           Invoke-WebRequest 'https://raw.githubusercontent.com/qt/qtbase/v6.8.3/LICENSES/LGPL-3.0-only.txt' -OutFile "$dest/licenses/Qt-LGPLv3.txt"
@@ -75,19 +90,19 @@ jobs:
       - name: Package portable executable
         run: |
           $payload = (Resolve-Path Build/Panel).Path
-          $output = Join-Path $PWD 'Build/AirPodsDesktop-Pro3-Prueba-x64.exe'
+          $output = Join-Path $PWD 'Build/AirPodsDesktop-Pro3-Controles-x64.exe'
           $nsis = Join-Path ${env:ProgramFiles(x86)} 'NSIS/makensis.exe'
           if (!(Test-Path $nsis)) { $nsis = (Get-Command makensis.exe).Source }
           & $nsis /V2 "/DPAYLOAD=$payload" "/DOUTPUT=$output" Tests/PortableControls.nsi
           if ($LASTEXITCODE) { throw 'NSIS packaging failed' }
           (Get-FileHash $output -Algorithm SHA256).Hash
 
-      - name: Launch the packaged EXE and exercise the simulated controls
+      - name: Check the packaged companion, disabled controls and normal startup
         run: |
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
           Remove-Item Env:QT_PLUGIN_PATH,Env:QT_ROOT_DIR,Env:QML2_IMPORT_PATH,Env:QT_QPA_PLATFORM_PLUGIN_PATH -ErrorAction SilentlyContinue
           $env:APD_PREVIEW_IMAGE = Join-Path $PWD 'Build/panel.png'
-          $exe = (Resolve-Path Build/AirPodsDesktop-Pro3-Prueba-x64.exe).Path
+          $exe = (Resolve-Path Build/AirPodsDesktop-Pro3-Controles-x64.exe).Path
           $settings = 'HKCU:\Software\AirPodsDesktop\AirPodsDesktop'
           $hadSettings = Test-Path $settings
           $process = Start-Process -FilePath $exe -WorkingDirectory $env:RUNNER_TEMP -ArgumentList '--smoke' -PassThru
@@ -119,7 +134,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          path: Build/AirPodsDesktop-Pro3-Prueba-x64.exe
+          path: Build/AirPodsDesktop-Pro3-Controles-x64.exe
           archive: false
           if-no-files-found: error
           retention-days: 30

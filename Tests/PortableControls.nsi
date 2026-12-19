@@ -2,7 +2,7 @@
 ; Run the app from an NSIS-managed temporary directory. No installation or elevation.
 Unicode true
 RequestExecutionLevel user
-Name "AirPodsDesktop - Prueba Pro 3"
+Name "AirPodsDesktop - Controles Pro 3"
 OutFile "${OUTPUT}"
 Icon "..\Source\Resource\Image\Icon.ico"
 SetCompressor /SOLID lzma

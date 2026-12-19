@@ -10,6 +10,19 @@ two lifecycle calls and builds a managed client in `Build/WPods/client`. To rebu
 from the source archive, extract it, apply the same changes in Build.ps1 and use the same
 dotnet build command with a local NuGet cache.
 
+## Using the portable panel
+
+The Controles x64 build includes the modified WPods.dll and its source. It never installs
+the WPods service, a driver or a startup entry. Windows output volume and mute work on
+the bound Bluetooth pair without the WPods service. The panel only offers advanced controls
+when a session reports the same Bluetooth address as the bound AirPods.
+
+If the WPods 0.4.5 service is already running and its client is in the default Program Files
+directory, exit the regular WPods tray client, leave its service running, then press
+**Iniciar complemento de WPods**. This creates a temporary copy of the user client,
+substitutes the matching managed assembly there and starts the copy. The panel signals
+the temporary client to exit on shutdown. The original installation stays intact.
+
 ## Using the optional client
 
 1. Only proceed on a machine with a working WPods 0.4.5 installation. WPods takes control

@@ -189,6 +189,16 @@ uint64_t ControlsPanel::TargetAddress() const
     return _fixedAddress ? *_fixedAddress : Core::Settings::GetCurrent().device_address;
 }
 
+void ControlsPanel::AddLocalControls(QWidget *audio, QWidget *companion)
+{
+    auto *stack = static_cast<QVBoxLayout *>(layout());
+    stack->insertWidget(stack->indexOf(_message), audio);
+    stack->insertWidget(stack->indexOf(_message), companion);
+    _companion = companion;
+    stack->addStretch();
+    Refresh();
+}
+
 void ControlsPanel::SetBluetoothState(const std::optional<Core::AirPods::State> &state)
 {
     _bluetooth = state;
@@ -232,7 +242,9 @@ void ControlsPanel::Refresh()
         ready        ? tr("Connected through WPods")
         : _bluetooth ? tr("Bluetooth · approximate battery")
                      : tr("Waiting for AirPods"));
-    _message->setVisible(!ready || _client.Failed());
+    if (_companion)
+        _companion->setVisible(!ready && !_client.OtherPair());
+    _message->setVisible((!ready && (!_companion || _client.OtherPair())) || _client.Failed());
     _message->setText(
         _client.Failed() ? tr("Command failed. Check the connection and try again.")
         : _client.OtherPair()

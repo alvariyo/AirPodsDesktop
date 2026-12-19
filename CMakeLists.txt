@@ -765,9 +765,12 @@ target_link_libraries(
 
 option(APD_BUILD_PORTABLE_CONTROLS "Build the standalone AirPods controls preview" OFF)
 if (WIN32 AND APD_BUILD_PORTABLE_CONTROLS)
-    add_executable(AirPodsPanel WIN32 Tests/PortableControls.cpp ${APD_QRC_FILE})
+    add_executable(AirPodsPanel WIN32
+        Tests/PortableControls.cpp Tests/WindowsOutput.cpp Tests/PortableCompanion.cpp
+        ${APD_QRC_FILE}
+    )
     target_include_directories(AirPodsPanel PRIVATE "${CMAKE_SOURCE_DIR}")
-    target_link_libraries(AirPodsPanel PRIVATE apd_gui)
+    target_link_libraries(AirPodsPanel PRIVATE apd_gui Cfgmgr32 Version Shell32 Ole32 Advapi32 Uuid)
     add_dependencies(AirPodsPanel apd_translations)
     if (MSVC)
         target_compile_definitions(AirPodsPanel PRIVATE APD_MSVC)

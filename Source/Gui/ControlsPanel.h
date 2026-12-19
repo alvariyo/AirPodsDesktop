@@ -26,6 +26,7 @@ public:
     explicit ControlsPanel(
         QWidget *parent, QString pipe = QStringLiteral("AirPodsDesktop.WPods.v1"),
         std::optional<uint64_t> fixedAddress = std::nullopt);
+    void AddLocalControls(QWidget *audio, QWidget *companion);
     void SetBluetoothState(const std::optional<Core::AirPods::State> &state);
 
 protected:
@@ -44,6 +45,7 @@ private:
     Core::ControlsClient _client;
     QLabel *_title, *_source, *_message, *_pulseValue, *_micStatus;
     QWidget *_advanced, *_micRow, *_pulseRow;
+    QWidget *_companion{};
     QComboBox *_mic, *_side;
     QPushButton *_pulse;
     std::array<Cell, 3> _batteries{};

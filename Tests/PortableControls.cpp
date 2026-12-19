@@ -1,29 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Standalone test panel. No installer, shared instance mutex, media commands or registry writes.
+// User-mode controls for the bound pair. The OS mixer and WPods have independent availability.
 #include <cstdint>
 #include <memory>
 #include <optional>
 
 #include <QApplication>
+#include <QComboBox>
+#include <QFrame>
+#include <QHBoxLayout>
 #include <QIcon>
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QJsonObject>
 #include <QLabel>
-#include <QLocalServer>
-#include <QLocalSocket>
 #include <QPushButton>
 #include <QScrollArea>
-#include <QTabWidget>
+#include <QSignalBlocker>
+#include <QSlider>
 #include <QTimer>
 #include <QTranslator>
-#include <QUuid>
 #include <QVBoxLayout>
 
 #include <Config.h>
 #include "Source/Core/OS/Windows.h"
 #include "Source/Gui/ControlsPanel.h"
 #include "Source/Gui/Theme.h"
+#include "PortableCompanion.h"
+#include "WindowsOutput.h"
 
 namespace {
 
@@ -38,113 +38,187 @@ uint64_t BoundAddress()
     return result == ERROR_SUCCESS && size == sizeof(address) ? address : 0;
 }
 
-// Each run has an independent, user-only demo pipe. Nothing from this server goes to WPods.
-class Demo final : public QObject
+QVBoxLayout *Card(QWidget *parent, const QString &title)
+{
+    parent->setProperty("role", "card");
+    auto *box = new QVBoxLayout{parent};
+    box->setContentsMargins(16, 14, 16, 14);
+    box->setSpacing(10);
+    auto *header = new QLabel{title};
+    header->setProperty("role", "heading");
+    box->addWidget(header);
+    return box;
+}
+
+class Mixer final : public QFrame
 {
 public:
-    bool Start(uint64_t address)
+    explicit Mixer(uint64_t address) : _address{address}
     {
-        _state["address"] = QString("%1").arg(qulonglong(address), 12, 16, QChar{'0'});
-        _server.setSocketOptions(QLocalServer::UserAccessOption);
-        connect(&_server, &QLocalServer::newConnection, this, [this] {
-            while (auto *peer = _server.nextPendingConnection()) {
-                connect(peer, &QLocalSocket::disconnected, peer, &QObject::deleteLater);
-                connect(peer, &QLocalSocket::readyRead, this, [this, peer] {
-                    while (peer->canReadLine()) {
-                        const auto msg = QJsonDocument::fromJson(peer->readLine()).object();
-                        const auto key = msg.value("action").toString();
-                        const int value = msg.value("value").toInt();
-                        if (key == "pulse") {
-                            _state["pulse"] = value == 1 ? "Streaming" : "Off";
-                            _state["bpm"] = value == 1 ? 82 : 0;
-                        }
-                        else if (key == "mode" || key == "mic" || key == "side") {
-                            _state[key] = value;
-                        }
-                        else if (
-                            key == "conversation" || key == "volume" || key == "ear" ||
-                            key == "one")
-                        {
-                            _state[key] = value != 0;
-                        }
-                        peer->write(QJsonDocument{_state}.toJson(QJsonDocument::Compact) + '\n');
-                    }
-                });
-            }
+        auto *box = Card(this, "Volumen de los AirPods en Windows");
+        _outputs.setAccessibleName("Salida de los AirPods");
+        box->addWidget(&_outputs);
+        auto *row = new QHBoxLayout;
+        _slider.setRange(0, 100);
+        _slider.setTracking(false);
+        _slider.setAccessibleName("Volumen de salida");
+        _amount.setMinimumWidth(45);
+        _mute.setMinimumWidth(118);
+        row->addWidget(&_slider, 1);
+        row->addWidget(&_amount);
+        row->addWidget(&_mute);
+        box->addLayout(row);
+        _status.setWordWrap(true);
+        _status.setTextFormat(Qt::PlainText);
+        _status.setProperty("role", "secondary");
+        box->addWidget(&_status);
+        connect(&_outputs, &QComboBox::activated, this, [this](int) { Refresh(); });
+        connect(&_slider, &QSlider::sliderMoved, this, [this](int v) {
+            _amount.setText(QString::number(v) + "%");
         });
-        return _server.listen(QUuid::createUuid().toString(QUuid::Id128));
+        connect(&_slider, &QSlider::valueChanged, this, [this](int value) { Apply(value, {}); });
+        connect(&_mute, &QPushButton::clicked, this, [this] { Apply({}, !_muted); });
+        connect(&_poll, &QTimer::timeout, this, [this] {
+            if (!_slider.isSliderDown())
+                Refresh();
+        });
+        Refresh();
+        if (address)
+            _poll.start(1200);
     }
 
-    QString Name() const
+    bool Available() const
     {
-        return _server.serverName();
+        return _slider.isEnabled() || _mute.isEnabled();
     }
 
 private:
-    QLocalServer _server;
-    QJsonObject _state{
-        {"ready", true},
-        {"ok", true},
-        {"token", QString(32, 'f')},
-        {"model", "AirPods Pro 3"},
-        {"left", 73},
-        {"right", 87},
-        {"case", 61},
-        {"leftEar", "InEar"},
-        {"rightEar", "InEar"},
-        {"caseCharging", true},
-        {"noise", true},
-        {"adaptive", true},
-        {"off", true},
-        {"mode", 2},
-        {"conversation", true},
-        {"volume", false},
-        {"ear", true},
-        {"one", false},
-        {"stereo", true},
-        {"side", 0},
-        {"mic", 1},
-        {"micStatus", "Live"},
-        {"modes", QJsonArray{0, 1, 2}},
-        {"pulse", "Off"}};
+    uint64_t _address;
+    QComboBox _outputs;
+    QSlider _slider{Qt::Horizontal};
+    QPushButton _mute;
+    QLabel _amount;
+    QLabel _status;
+    QTimer _poll;
+    bool _muted{};
+    QString _error;
+
+    void Apply(std::optional<int> volume, std::optional<bool> mute)
+    {
+        const auto id = _outputs.currentData().toString();
+        _error =
+            WindowsOutput::Change(_address, id, volume, mute)
+                ? QString{}
+                : QStringLiteral("Windows no confirmó el cambio. Se muestra el estado actual.");
+        Refresh();
+    }
+
+    void Refresh()
+    {
+        const auto endpoints = WindowsOutput::List(_address);
+        const QSignalBlocker blocker(&_slider);
+        const auto selected = _outputs.currentData().toString();
+        int match = -1;
+        int preferred = 0;
+        bool changed = endpoints.size() != _outputs.count();
+        for (int i = 0; i < endpoints.size(); ++i) {
+            const auto &item = endpoints[i];
+            if (item.id == selected)
+                match = i;
+            if (item.preferred)
+                preferred = i;
+            if (_outputs.itemData(i).toString() != item.id || _outputs.itemText(i) != item.name)
+                changed = true;
+        }
+        if (changed) {
+            _outputs.clear();
+            for (const auto &item : endpoints)
+                _outputs.addItem(item.name, item.id);
+        }
+        _outputs.setVisible(!endpoints.isEmpty());
+        _slider.setEnabled(!endpoints.isEmpty());
+        _mute.setEnabled(!endpoints.isEmpty());
+        if (endpoints.isEmpty()) {
+            _slider.setValue(0);
+            _amount.setText("—");
+            _mute.setText("Silenciar");
+            _status.setText(
+                _address ? "Windows no tiene una salida activa para este par. Conecta los AirPods."
+                         : "Vincula tus AirPods en AirPodsDesktop y vuelve a abrir el panel.");
+            return;
+        }
+        const int chosen = match < 0 ? preferred : match;
+        _outputs.setCurrentIndex(chosen);
+        const auto &item = endpoints[chosen];
+        _muted = item.muted;
+        _slider.setValue(item.volume);
+        _amount.setText(QString::number(item.volume) + "%");
+        _mute.setText(_muted ? "Activar sonido" : "Silenciar");
+        _status.setText(
+            !_error.isEmpty() ? _error
+            : _muted          ? "Sonido silenciado en Windows."
+            : item.preferred  ? "Salida predeterminada de Windows."
+                              : "Esta salida no es la predeterminada de Windows.");
+    }
 };
 
-void AddPage(QTabWidget &tabs, const QString &name, const QString &help, QWidget *panel)
+class Connection final : public QFrame
 {
-    auto *page = new QWidget;
-    auto *layout = new QVBoxLayout{page};
-    layout->setContentsMargins(12, 12, 12, 12);
-    auto *note = new QLabel{help};
-    note->setWordWrap(true);
-    note->setTextFormat(Qt::PlainText);
-    note->setMargin(8);
-    layout->addWidget(note);
-    if (panel) {
-        auto *scroll = new QScrollArea;
-        scroll->setFrameShape(QFrame::NoFrame);
-        scroll->setWidgetResizable(true);
-        panel->setWindowFlags(Qt::Widget);
-        scroll->setWidget(panel);
-        layout->addWidget(scroll);
+public:
+    Connection(Portable::Companion &client, uint64_t address) : _client{client}, _address{address}
+    {
+        auto *box = Card(this, "Controles de los auriculares");
+        _description.setWordWrap(true);
+        _description.setTextFormat(Qt::PlainText);
+        box->addWidget(&_description);
+        _start.setText("Iniciar complemento de WPods");
+        box->addWidget(&_start);
+        connect(&_start, &QPushButton::clicked, this, [this] {
+            _start.setEnabled(false);
+            _error = _client.Start();
+            Refresh();
+            _start.setEnabled(true);
+        });
+        connect(&_poll, &QTimer::timeout, this, [this] {
+            if (isVisible())
+                Refresh();
+        });
+        Refresh();
+        _poll.start(3000);
     }
-    else {
-        layout->addStretch();
+
+private:
+    Portable::Companion &_client;
+    uint64_t _address;
+    QLabel _description;
+    QPushButton _start;
+    QTimer _poll;
+    QString _error;
+    void Refresh()
+    {
+        const auto reason = _address ? _client.Availability()
+                                     : QStringLiteral("Falta la vinculación con AirPodsDesktop.");
+        _start.setVisible(reason.isEmpty());
+        _description.setText(
+            !reason.isEmpty() ? reason
+            : !_error.isEmpty()
+                ? _error
+                : "Se abrirá una copia temporal del cliente. El panel no instala controladores.");
     }
-    tabs.addTab(page, name);
-}
+};
 
 } // namespace
 
 int main(int argc, char **argv)
 {
     QApplication app{argc, argv};
-    app.setApplicationName("AirPodsDesktop Preview");
+    app.setApplicationName("AirPodsDesktop Controles");
     app.setStyle("Fusion");
     app.setWindowIcon(QIcon{Config::QrcIconSvg});
     const bool smoke = app.arguments().contains("--smoke");
     const uint64_t address = smoke ? 0 : BoundAddress();
-    constexpr uint64_t demoAddress = 0x2027;
-
+    Core::OS::Windows::Winrt::Initialize();
+    qRegisterMetaType<Core::AirPods::State>("Core::AirPods::State");
     QTranslator spanish;
     if (!spanish.load(QLocale{"es_ES"}, "apd", "_", app.applicationDirPath() + "/translations"))
         return 2;
@@ -152,29 +226,21 @@ int main(int argc, char **argv)
     Gui::Theme::ApplyApplicationTypography(QLocale{"es_ES"});
     Gui::Theme::Manager::Instance().ApplyToApplication();
 
-    Demo demo;
-    if (!demo.Start(demoAddress))
-        return 3;
-    QTabWidget tabs;
-    tabs.setWindowTitle("AirPodsDesktop · Prueba portátil");
-    tabs.resize(568, 780);
-    tabs.setStyleSheet("QTabBar::tab { padding: 10px 24px; }");
+    Portable::Companion client;
+    QScrollArea window;
+    window.setWindowTitle("AirPodsDesktop · Controles en directo");
+    window.setFrameShape(QFrame::NoFrame);
+    window.resize(570, 600);
+    window.setWidgetResizable(true);
+    auto *live =
+        new Gui::ControlsPanel{&window, QStringLiteral("AirPodsDesktop.WPods.v1"), address};
+    live->setWindowFlags(Qt::Widget);
+    auto *audio = new Mixer(address);
+    auto *connection = new Connection(client, address);
+    live->AddLocalControls(audio, connection);
+    window.setWidget(live);
     std::unique_ptr<Core::AirPods::Manager> manager;
-    Gui::ControlsPanel *sample = nullptr;
-    if (smoke) {
-        sample = new Gui::ControlsPanel{&tabs, QUuid::createUuid().toString(QUuid::Id128), 0};
-        AddPage(tabs, "En directo", "Prueba sin dispositivo.", sample);
-    }
-    else if (address != 0) {
-        Core::OS::Windows::Winrt::Initialize();
-        qRegisterMetaType<Core::AirPods::State>("Core::AirPods::State");
-        auto *live =
-            new Gui::ControlsPanel{&tabs, QStringLiteral("AirPodsDesktop.WPods.v1"), address};
-        AddPage(
-            tabs, "En directo",
-            "Datos del par vinculado en AirPodsDesktop. Para probar los controles sin WPods, abre "
-            "Demo.",
-            live);
+    if (address) {
         manager = std::make_unique<Core::AirPods::Manager>();
         QObject::connect(
             manager.get(), &Core::AirPods::Manager::StateUpdated, live,
@@ -187,61 +253,31 @@ int main(int argc, char **argv)
         manager->OnRssiMinChanged(-80);
         manager->OnBoundDeviceAddressChanged(address);
     }
-    else {
-        AddPage(
-            tabs, "En directo",
-            "Vincula primero tus auriculares en AirPodsDesktop y vuelve a abrir esta prueba. "
-            "Puedes usar Demo sin auriculares.",
-            nullptr);
-    }
-
-    auto *preview = new Gui::ControlsPanel{&tabs, demo.Name(), demoAddress};
-    preview->findChild<QLabel *>("source")->hide();
-    AddPage(
-        tabs, "Demo",
-        "DEMO · Datos simulados. Estos controles no cambian tus AirPods ni miden tu pulso.",
-        preview);
-    tabs.setCurrentIndex(address || smoke ? 0 : 1);
-    tabs.show();
-
+    window.show();
     if (smoke) {
+        // No real pairing or audio writes. Verify disabled states and stale data removal.
+        if (!client.CheckBundle() || client.Availability().isEmpty())
+            return 3;
+        if (audio->Available() || !WindowsOutput::List(0).isEmpty() ||
+            WindowsOutput::Change(0, "missing", 50, {}) ||
+            WindowsOutput::Change(0, "missing", {}, true))
+            return 4;
         Core::AirPods::State ble{};
         ble.displayName = "AirPods Pro 3";
         ble.pods.left.battery = 70;
-        sample->SetBluetoothState(ble);
-        auto *left = sample->findChild<QLabel *>("battery0");
-        if (!left || left->text() != "70%" ||
-            sample->findChild<QPushButton *>("mode4")->isVisible())
+        live->SetBluetoothState(ble);
+        auto *left = live->findChild<QLabel *>("battery0");
+        if (!left || left->text() != "70%" || live->findChild<QPushButton *>("mode4")->isVisible())
             return 6;
-        sample->SetBluetoothState(std::nullopt);
+        live->SetBluetoothState(std::nullopt);
         if (left->text().contains("70"))
             return 7;
-        tabs.setCurrentIndex(1);
-
-        // Exercise the same executable, local pipe, resources and widget actions as a double click.
-        QTimer::singleShot(12000, &app, [] { QCoreApplication::exit(4); });
-        auto *probe = new QTimer{&app};
-        QObject::connect(probe, &QTimer::timeout, &tabs, [preview, &tabs, step = 0]() mutable {
-            auto *mode = preview->findChild<QPushButton *>("mode4");
-            auto *pulse = preview->findChild<QPushButton *>("pulse");
-            auto *reading = preview->findChild<QLabel *>("reading");
-            if (!mode->isVisible() || !mode->isEnabled())
-                return;
-            if (step == 0) {
-                mode->click();
-                ++step;
-            }
-            else if (step == 1 && mode->isChecked()) {
-                pulse->click();
-                ++step;
-            }
-            else if (step == 2 && reading->text().contains("82")) {
-                const auto file = qEnvironmentVariable("APD_PREVIEW_IMAGE");
-                const bool saved = file.isEmpty() || tabs.grab().save(file);
-                QCoreApplication::exit(saved ? 0 : 5);
-            }
+        QTimer::singleShot(300, &window, [&window] {
+            const auto path = qEnvironmentVariable("APD_PREVIEW_IMAGE");
+            QCoreApplication::exit(path.isEmpty() || window.grab().save(path) ? 0 : 5);
         });
-        probe->start(100);
     }
-    return app.exec();
+    const auto result = app.exec();
+    client.Stop();
+    return result;
 }
