@@ -44,8 +44,8 @@ constexpr std::array<const char *, 4> kOptions{"conversation", "volume", "ear", 
 
 } // namespace
 
-ControlsPanel::ControlsPanel(QWidget *parent, QString pipe)
-    : QDialog{parent}, _client{std::move(pipe)}
+ControlsPanel::ControlsPanel(QWidget *parent, QString pipe, std::optional<uint64_t> fixedAddress)
+    : QDialog{parent}, _fixedAddress{fixedAddress}, _client{std::move(pipe)}
 {
     setObjectName("airPodsControls");
     setWindowTitle(tr("AirPods controls"));
@@ -183,11 +183,17 @@ void ControlsPanel::UpdateTheme()
                           c.accentText.name()));
 }
 
+uint64_t ControlsPanel::TargetAddress() const
+{
+    // An embedded preview should never initialize or migrate the main app's settings.
+    return _fixedAddress ? *_fixedAddress : Core::Settings::GetCurrent().device_address;
+}
+
 void ControlsPanel::SetBluetoothState(const std::optional<Core::AirPods::State> &state)
 {
     _bluetooth = state;
     if (isVisible()) {
-        _client.SetTarget(Core::Settings::GetCurrent().device_address);
+        _client.SetTarget(TargetAddress());
         Refresh();
     }
 }
@@ -195,7 +201,7 @@ void ControlsPanel::SetBluetoothState(const std::optional<Core::AirPods::State> 
 void ControlsPanel::showEvent(QShowEvent *event)
 {
     QDialog::showEvent(event);
-    _client.SetTarget(Core::Settings::GetCurrent().device_address);
+    _client.SetTarget(TargetAddress());
     Refresh();
 }
 
@@ -207,7 +213,7 @@ void ControlsPanel::hideEvent(QHideEvent *event)
 
 void ControlsPanel::Send(const QString &action, int value)
 {
-    _client.SetTarget(Core::Settings::GetCurrent().device_address);
+    _client.SetTarget(TargetAddress());
     _client.Send(action, value);
     Refresh();
 }

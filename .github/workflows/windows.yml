@@ -88,6 +88,8 @@ jobs:
           Remove-Item Env:QT_PLUGIN_PATH,Env:QT_ROOT_DIR,Env:QML2_IMPORT_PATH,Env:QT_QPA_PLATFORM_PLUGIN_PATH -ErrorAction SilentlyContinue
           $env:APD_PREVIEW_IMAGE = Join-Path $PWD 'Build/panel.png'
           $exe = (Resolve-Path Build/AirPodsDesktop-Pro3-Prueba-x64.exe).Path
+          $settings = 'HKCU:\Software\AirPodsDesktop\AirPodsDesktop'
+          $hadSettings = Test-Path $settings
           $process = Start-Process -FilePath $exe -WorkingDirectory $env:RUNNER_TEMP -ArgumentList '--smoke' -PassThru
           if (!$process.WaitForExit(60000)) {
             $process.Kill($true)
@@ -95,6 +97,24 @@ jobs:
           }
           if ($process.ExitCode -ne 0 -or !(Test-Path $env:APD_PREVIEW_IMAGE)) {
             throw "Preview smoke test failed ($($process.ExitCode))"
+          }
+
+          # Open and close the normal window as a user would, without test flags or a device.
+          $launcher = Start-Process -FilePath $exe -WorkingDirectory $env:RUNNER_TEMP -PassThru
+          try {
+            $deadline = (Get-Date).AddSeconds(45)
+            do {
+              Start-Sleep -Milliseconds 400
+              $panel = Get-Process -Name AirPodsPanel -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+            } until ($panel -or $launcher.HasExited -or (Get-Date) -gt $deadline)
+            if (!$panel -or $panel.MainWindowTitle -notlike 'AirPodsDesktop*') { throw 'Preview window missing' }
+            $dir = Split-Path -Parent $panel.Path
+            if (!$panel.CloseMainWindow() -or !$launcher.WaitForExit(15000)) { throw 'Unable to close preview' }
+            if ($launcher.ExitCode -ne 0 -or (Test-Path "$dir/AirPodsPanel.exe")) { throw 'Preview shutdown or cleanup failed' }
+            if (!$hadSettings -and (Test-Path $settings)) { throw 'Preview created app settings' }
+          }
+          finally {
+            if (!$launcher.HasExited) { $launcher.Kill($true) }
           }
 
       - uses: actions/upload-artifact@v7

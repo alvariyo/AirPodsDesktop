@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Standalone test panel. No installer, shared instance mutex, media commands or registry writes.
+#include <cstdint>
 #include <memory>
+#include <optional>
 
 #include <QApplication>
 #include <QIcon>
@@ -12,7 +14,6 @@
 #include <QLocalSocket>
 #include <QPushButton>
 #include <QScrollArea>
-#include <QSettings>
 #include <QTabWidget>
 #include <QTimer>
 #include <QTranslator>
@@ -21,12 +22,21 @@
 
 #include <Config.h>
 #include "Source/Core/OS/Windows.h"
-#include "Source/Core/Settings.h"
-#include "Source/Core/SettingsRepository.h"
 #include "Source/Gui/ControlsPanel.h"
 #include "Source/Gui/Theme.h"
 
 namespace {
+
+uint64_t BoundAddress()
+{
+    uint64_t address = 0;
+    DWORD size = sizeof(address);
+    const auto key = QStringLiteral("Software\\%1\\%1").arg(Config::ProgramName).toStdWString();
+    const auto result = RegGetValueW(
+        HKEY_CURRENT_USER, key.c_str(), L"device_address", RRF_RT_REG_QWORD | RRF_SUBKEY_WOW6464KEY,
+        nullptr, &address, &size);
+    return result == ERROR_SUCCESS && size == sizeof(address) ? address : 0;
+}
 
 // Each run has an independent, user-only demo pipe. Nothing from this server goes to WPods.
 class Demo final : public QObject
@@ -94,6 +104,7 @@ private:
         {"stereo", true},
         {"side", 0},
         {"mic", 1},
+        {"micStatus", "Live"},
         {"modes", QJsonArray{0, 1, 2}},
         {"pulse", "Off"}};
 };
@@ -131,16 +142,8 @@ int main(int argc, char **argv)
     app.setStyle("Fusion");
     app.setWindowIcon(QIcon{Config::QrcIconSvg});
     const bool smoke = app.arguments().contains("--smoke");
-    Core::Settings::SetRepository(std::make_unique<Core::Settings::MemoryRepository>());
-    uint64_t address = 0;
-    if (!smoke) {
-        const QSettings saved{
-            QSettings::Registry64Format, QSettings::UserScope, Config::ProgramName,
-            Config::ProgramName};
-        address = saved.value("device_address").toULongLong();
-    }
-    const uint64_t target = address == 0 ? 0x2027 : address;
-    Core::Settings::ModifiableAccess()->device_address = target;
+    const uint64_t address = smoke ? 0 : BoundAddress();
+    constexpr uint64_t demoAddress = 0x2027;
 
     QTranslator spanish;
     if (!spanish.load(QLocale{"es_ES"}, "apd", "_", app.applicationDirPath() + "/translations"))
@@ -150,17 +153,23 @@ int main(int argc, char **argv)
     Gui::Theme::Manager::Instance().ApplyToApplication();
 
     Demo demo;
-    if (!demo.Start(target))
+    if (!demo.Start(demoAddress))
         return 3;
     QTabWidget tabs;
     tabs.setWindowTitle("AirPodsDesktop · Prueba portátil");
     tabs.resize(568, 780);
     tabs.setStyleSheet("QTabBar::tab { padding: 10px 24px; }");
     std::unique_ptr<Core::AirPods::Manager> manager;
-    if (address != 0) {
+    Gui::ControlsPanel *sample = nullptr;
+    if (smoke) {
+        sample = new Gui::ControlsPanel{&tabs, QUuid::createUuid().toString(QUuid::Id128), 0};
+        AddPage(tabs, "En directo", "Prueba sin dispositivo.", sample);
+    }
+    else if (address != 0) {
         Core::OS::Windows::Winrt::Initialize();
         qRegisterMetaType<Core::AirPods::State>("Core::AirPods::State");
-        auto *live = new Gui::ControlsPanel{&tabs};
+        auto *live =
+            new Gui::ControlsPanel{&tabs, QStringLiteral("AirPodsDesktop.WPods.v1"), address};
         AddPage(
             tabs, "En directo",
             "Datos del par vinculado en AirPodsDesktop. Para probar los controles sin WPods, abre "
@@ -186,16 +195,29 @@ int main(int argc, char **argv)
             nullptr);
     }
 
-    auto *preview = new Gui::ControlsPanel{&tabs, demo.Name()};
+    auto *preview = new Gui::ControlsPanel{&tabs, demo.Name(), demoAddress};
     preview->findChild<QLabel *>("source")->hide();
     AddPage(
         tabs, "Demo",
         "DEMO · Datos simulados. Estos controles no cambian tus AirPods ni miden tu pulso.",
         preview);
-    tabs.setCurrentIndex(address ? 0 : 1);
+    tabs.setCurrentIndex(address || smoke ? 0 : 1);
     tabs.show();
 
     if (smoke) {
+        Core::AirPods::State ble{};
+        ble.displayName = "AirPods Pro 3";
+        ble.pods.left.battery = 70;
+        sample->SetBluetoothState(ble);
+        auto *left = sample->findChild<QLabel *>("battery0");
+        if (!left || left->text() != "70%" ||
+            sample->findChild<QPushButton *>("mode4")->isVisible())
+            return 6;
+        sample->SetBluetoothState(std::nullopt);
+        if (left->text().contains("70"))
+            return 7;
+        tabs.setCurrentIndex(1);
+
         // Exercise the same executable, local pipe, resources and widget actions as a double click.
         QTimer::singleShot(12000, &app, [] { QCoreApplication::exit(4); });
         auto *probe = new QTimer{&app};

@@ -24,7 +24,8 @@ class ControlsPanel final : public QDialog
 
 public:
     explicit ControlsPanel(
-        QWidget *parent, QString pipe = QStringLiteral("AirPodsDesktop.WPods.v1"));
+        QWidget *parent, QString pipe = QStringLiteral("AirPodsDesktop.WPods.v1"),
+        std::optional<uint64_t> fixedAddress = std::nullopt);
     void SetBluetoothState(const std::optional<Core::AirPods::State> &state);
 
 protected:
@@ -39,6 +40,7 @@ private:
     };
 
     std::optional<Core::AirPods::State> _bluetooth;
+    const std::optional<uint64_t> _fixedAddress;
     Core::ControlsClient _client;
     QLabel *_title, *_source, *_message, *_pulseValue, *_micStatus;
     QWidget *_advanced, *_micRow, *_pulseRow;
@@ -48,6 +50,7 @@ private:
     std::array<QPushButton *, 4> _modes{};
     std::array<QCheckBox *, 4> _options{};
 
+    uint64_t TargetAddress() const;
     void Refresh();
     void Send(const QString &action, int value);
     void UpdateTheme();
